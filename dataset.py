@@ -189,15 +189,15 @@ def collate(items: List[dict]) -> dict:
 class ClipBatchSampler(Sampler):
     """Infinite sampler. Every batch uses one frame count S ~ U[min_frames, max_frames] and
     batch size max(1, max_images // S), so the number of images per batch stays roughly constant.
-    (Like upstream's dynamic batching, simplified.) Each DDP rank gets a different stream."""
+    (Like upstream's dynamic batching, simplified.)"""
 
     def __init__(self, num_scenes: int, min_frames: int, max_frames: int, max_images: int,
-                 seed: int = 0, rank: int = 0, long_clip_prob: float = 0.0, long_clip_frames: int = 24):
+                 seed: int = 0, long_clip_prob: float = 0.0, long_clip_frames: int = 24):
         self.num_scenes = num_scenes
         self.min_frames, self.max_frames = min_frames, max_frames
         self.max_images = max_images
         self.long_clip_prob, self.long_clip_frames = long_clip_prob, long_clip_frames
-        self.rng = random.Random(seed * 1000 + rank)
+        self.rng = random.Random(seed)
 
     def __iter__(self) -> Iterator[list]:
         while True:

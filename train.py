@@ -2,8 +2,6 @@
 
 Single device:
     python train.py --out runs/stageA --img_size 224 --steps 20000   # data: data/teacher/train
-Multi-GPU:
-    torchrun --nproc_per_node=4 train.py --data ... --out ...
 Stage B (high-res fine-tune from stage A weights):
     python train.py --data ... --out runs/stageB --init_from runs/stageA/ckpt_last.pt \
         --img_size 518 --max_frames 24 --lr 5e-5 --freeze_tokenizer_steps 0 --steps 5000
@@ -18,8 +16,6 @@ import os
 import time
 
 import torch
-import torch.distributed as dist
-from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader
 
 from dataset import (TEACHER_DIR, ClipBatchSampler, TeacherLabelDataset, collate, fixed_eval_keys, split_scenes)
@@ -77,15 +73,6 @@ def parse_args():
 
 
 # ----------------------------------------------------------------------------- setup helpers
-def setup_dist():
-    if int(os.environ.get("WORLD_SIZE", "1")) > 1:
-        dist.init_process_group("nccl")
-        rank, local = dist.get_rank(), int(os.environ["LOCAL_RANK"])
-        torch.cuda.set_device(local)
-        return rank, dist.get_world_size(), f"cuda:{local}"
-    return 0, 1, None
-
-
 def pick_device(arg):
     if arg:
         return arg
@@ -153,10 +140,7 @@ def save_ckpt(path, model, opt, step, args):
 
 
 class Logger:
-    def __init__(self, out, enabled):
-        self.enabled = enabled
-        if not enabled:
-            return
+    def __init__(self, out):
         self.f = open(os.path.join(out, "metrics.csv"), "a", newline="")
         self.w = csv.writer(self.f)
         if self.f.tell() == 0:
@@ -168,8 +152,6 @@ class Logger:
             self.tb = None
 
     def log(self, step, split, d):
-        if not self.enabled:
-            return
         for k, v in d.items():
             self.w.writerow([step, split, k, f"{v:.6g}"])
             if self.tb:
@@ -180,25 +162,21 @@ class Logger:
 # ----------------------------------------------------------------------------- main
 def main():
     args = parse_args()
-    rank, world, ddp_device = setup_dist()
-    device = ddp_device or pick_device(args.device)
-    is_main = rank == 0
-    torch.manual_seed(args.seed + rank)
+    device = pick_device(args.device)
+    torch.manual_seed(args.seed)
     os.makedirs(args.out, exist_ok=True)
-    if is_main:
-        with open(os.path.join(args.out, "args.json"), "w") as f:
-            json.dump(vars(args), f, indent=1)
+    with open(os.path.join(args.out, "args.json"), "w") as f:
+        json.dump(vars(args), f, indent=1)
 
     # ---- data
     train_dirs, val_dirs = split_scenes(args.data, args.num_val_scenes, seed=0)
     if not train_dirs:
         raise SystemExit(f"no teacher-labeled scenes under {args.data} (run make_teacher_labels.py first)")
-    if is_main:
-        print(f"scenes: {len(train_dirs)} train / {len(val_dirs)} val")
+    print(f"scenes: {len(train_dirs)} train / {len(val_dirs)} val")
     ds_kw = dict(img_size=args.img_size, aspect=args.aspect, conf_drop_quantile=args.conf_drop_quantile)
     train_ds = TeacherLabelDataset(train_dirs, **ds_kw)
     sampler = ClipBatchSampler(len(train_ds), args.min_frames, args.max_frames, args.max_images,
-                               seed=args.seed, rank=rank, long_clip_prob=args.long_clip_prob,
+                               seed=args.seed, long_clip_prob=args.long_clip_prob,
                                long_clip_frames=args.long_clip_frames)
     loader = DataLoader(train_ds, batch_sampler=sampler, collate_fn=collate, num_workers=args.num_workers,
                         pin_memory=device.startswith("cuda"), persistent_workers=args.num_workers > 0)
@@ -210,11 +188,9 @@ def main():
     if args.init_from:
         sd = torch.load(args.init_from, map_location="cpu", weights_only=False)["model"]
         missing, unexpected = model.load_state_dict(sd, strict=False)
-        if is_main:
-            print(f"init_from {args.init_from}: missing={len(missing)} unexpected={len(unexpected)}")
+        print(f"init_from {args.init_from}: missing={len(missing)} unexpected={len(unexpected)}")
     model.to(device)
-    if is_main:
-        print(f"student {args.preset}: {sum(p.numel() for p in model.parameters())/1e6:.1f}M params on {device}")
+    print(f"student {args.preset}: {sum(p.numel() for p in model.parameters())/1e6:.1f}M params on {device}")
 
     opt = build_optimizer(model, args)
     start_step = 0
@@ -224,10 +200,7 @@ def main():
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         start_step = ck["step"]
-        if is_main:
-            print(f"resumed from {last} at step {start_step}")
-
-    dmodel = DDP(model, device_ids=[torch.cuda.current_device()]) if world > 1 else model
+        print(f"resumed from {last} at step {start_step}")
 
     loss_fn = MultitaskLoss(
         camera=dict(weight=args.camera_weight, loss_type="l1"),
@@ -236,9 +209,8 @@ def main():
     )
     adtype = amp_dtype(args.amp, device)
     scaler = torch.amp.GradScaler("cuda", enabled=adtype == torch.float16)
-    logger = Logger(args.out, is_main)
-    if is_main:
-        print(f"amp={adtype} accum={args.accum} world={world}")
+    logger = Logger(args.out)
+    print(f"amp={adtype} accum={args.accum}")
 
     # ---- loop
     it = iter(loader)
@@ -250,13 +222,10 @@ def main():
         for micro in range(args.accum):
             batch = fixed_batch if fixed_batch is not None else next(it)
             batch = to_device(batch, device)
-            sync = micro == args.accum - 1
-            ctx = dmodel.no_sync() if (world > 1 and not sync) else torch.enable_grad()
-            with ctx:
-                with torch.autocast(device.split(":")[0], dtype=adtype, enabled=adtype is not None):
-                    preds = dmodel(batch["images"])
-                losses = loss_fn(preds, batch)
-                scaler.scale(losses["objective"] / args.accum).backward()
+            with torch.autocast(device.split(":")[0], dtype=adtype, enabled=adtype is not None):
+                preds = model(batch["images"])
+            losses = loss_fn(preds, batch)
+            scaler.scale(losses["objective"] / args.accum).backward()
             n_img += batch["images"].shape[0] * batch["images"].shape[1]
             for k, v in losses.items():
                 if torch.is_tensor(v):
@@ -268,27 +237,24 @@ def main():
         scaler.update()
         opt.zero_grad(set_to_none=True)
 
-        if (step + 1) % args.log_every == 0 and is_main:
+        if (step + 1) % args.log_every == 0:
             dt = time.time() - t0
             avg = {k: v / args.log_every for k, v in meter.items()}
-            avg.update(lr=lr, grad_norm=float(gnorm), img_per_s=n_img * world / dt)
+            avg.update(lr=lr, grad_norm=float(gnorm), img_per_s=n_img / dt)
             logger.log(step + 1, "train", avg)
             print(f"step {step+1:6d} | loss {avg['objective']:.4f} | cam {avg.get('loss_camera', 0):.4f} "
                   f"| depth {avg.get('loss_reg_depth', 0):.4f} | gnorm {float(gnorm):.2f} | lr {lr:.2e} "
                   f"| {avg['img_per_s']:.1f} img/s", flush=True)
             t0, n_img, meter = time.time(), 0, {}
 
-        if is_main and val_ds is not None and ((step + 1) % args.val_every == 0 or step + 1 == args.steps):
+        if val_ds is not None and ((step + 1) % args.val_every == 0 or step + 1 == args.steps):
             vm = validate(model, val_ds, loss_fn, device, adtype, args)
             logger.log(step + 1, "val", vm)
             print("  val | " + " | ".join(f"{k} {v:.4f}" for k, v in vm.items()), flush=True)
             model.train()
 
-        if is_main and ((step + 1) % args.save_every == 0 or step + 1 == args.steps):
+        if ((step + 1) % args.save_every == 0 or step + 1 == args.steps):
             save_ckpt(last, model, opt, step + 1, args)
-
-    if world > 1:
-        dist.destroy_process_group()
 
 
 @torch.no_grad()
