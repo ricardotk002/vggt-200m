@@ -1,0 +1,12 @@
+# VGGT model code (pinned: needs the Aggregator `cached_layer_indices` argument, added upstream in May 2026)
+vggt @ git+https://github.com/facebookresearch/vggt@a288dd0f14786c93483e45524328726ab7b1b4ce
+torch>=2.3
+torchvision
+numpy
+Pillow
+einops
+huggingface_hub
+safetensors
+tqdm
+# Optional: TensorBoard logging
+tensorboard
