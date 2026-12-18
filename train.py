@@ -145,17 +145,10 @@ class Logger:
         self.w = csv.writer(self.f)
         if self.f.tell() == 0:
             self.w.writerow(["step", "split", "key", "value"])
-        try:
-            from torch.utils.tensorboard import SummaryWriter
-            self.tb = SummaryWriter(os.path.join(out, "tb"))
-        except Exception:
-            self.tb = None
 
     def log(self, step, split, d):
         for k, v in d.items():
             self.w.writerow([step, split, k, f"{v:.6g}"])
-            if self.tb:
-                self.tb.add_scalar(f"{split}/{k}", v, step)
         self.f.flush()
 
 

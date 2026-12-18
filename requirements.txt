@@ -8,5 +8,3 @@ einops
 huggingface_hub
 safetensors
 tqdm
-# Optional: TensorBoard logging
-tensorboard
