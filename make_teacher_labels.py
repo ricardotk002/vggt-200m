@@ -40,7 +40,9 @@ IMG_EXTS = (".png", ".jpg", ".jpeg", ".PNG", ".JPG", ".JPEG", ".webp")
 
 def find_scenes(root):
     scenes = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        if "images" in dirnames:  # Co3D-style scene: use images/, skip masks/, depths/, ...
+            dirnames[:] = ["images"]
         imgs = [f for f in filenames if f.endswith(IMG_EXTS)]
         if len(imgs) >= 2:
             scenes.append(dirpath)

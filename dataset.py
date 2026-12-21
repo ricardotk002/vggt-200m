@@ -13,7 +13,6 @@ first sampled frame's camera and scale so the mean point distance is 1.
 """
 from __future__ import annotations
 
-import glob
 import math
 import os
 import random
@@ -39,8 +38,17 @@ TEACHER_DIR = os.path.join(DATA_DIR, "teacher")
 
 
 def list_scenes(root: str) -> List[str]:
-    """All scene folders (containing labels.npz) anywhere below root."""
-    return sorted(os.path.dirname(p) for p in glob.glob(os.path.join(root, "**", "labels.npz"), recursive=True))
+    """All scene folders (containing labels.npz) anywhere below root.
+    Doesn't descend into a scene once labels.npz is found (or into images/ folders): on network
+    volumes every directory listing is slow, and a recursive glob visits all ~7k images/ folders."""
+    scenes = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        if "labels.npz" in filenames:
+            scenes.append(dirpath)
+            dirnames[:] = []
+        else:
+            dirnames[:] = [d for d in dirnames if d != "images"]
+    return sorted(scenes)
 
 
 def split_scenes(root: str, num_val: int, seed: int = 0) -> Tuple[List[str], List[str]]:
@@ -71,7 +79,6 @@ class TeacherLabelDataset(Dataset):
         self.conf_drop_quantile = conf_drop_quantile
         self.cache_labels = cache_labels
         self._cache = {}
-        self.num_frames = [len(glob.glob(os.path.join(d, "images", "*.jpg"))) for d in scene_dirs]
 
     def __len__(self):
         return len(self.scene_dirs)
@@ -115,7 +122,7 @@ class TeacherLabelDataset(Dataset):
         scene_idx, S, seed = key
         rng = np.random.default_rng(seed)
         lab = self._labels(scene_idx)
-        n = self.num_frames[scene_idx]
+        n = lab["extrinsics"].shape[0]  # frames in this scene (images/000.jpg ...)
         # All items in a batch must have the same S; if a scene is too short, repeat frames.
         frames = rng.choice(n, size=S, replace=n < S)  # frames[0] becomes the reference camera
 
