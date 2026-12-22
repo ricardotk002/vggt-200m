@@ -97,6 +97,12 @@ The full arguments of every run are in `results/<run>/args.json`.
 
 All scores measure agreement with VGGT-1B, not accuracy against ground truth.
 
+The stage C checkpoint is on [Hugging Face](https://huggingface.co/ricardotk002/vggt-200m-student) (2.3 GB). To use
+it without training, download it to the path the commands below expect:
+```bash
+hf download ricardotk002/vggt-200m-student ckpt_last.pt --local-dir runs/stageC
+```
+
 Score a checkpoint on the held-out scenes of one dataset (3 fixed 8-frame clips per scene):
 ```bash
 python evaluate.py --ckpt runs/stageC/ckpt_last.pt --split val --dataset co3d_full --per_scene val.csv
