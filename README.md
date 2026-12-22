@@ -18,7 +18,7 @@ predict.py              run a checkpoint on a folder of images -> predictions.np
 render_video.py         render point clouds side by side (student vs teacher)
 modal_app.py            the same steps on Modal (what we used)
 results/                logged metrics and arguments of every run in the report
-report/                 LaTeX source of the report and its figures
+report/figures/         sample reconstructions shown below
 ```
 
 We ran everything on one NVIDIA A100-40GB through Modal (`modal_app.py`). The commands below run on any
@@ -91,7 +91,7 @@ python train.py --out runs/stageD --num_val_scenes 20 --img_size 518 --max_frame
     --init_from runs/stageC/ckpt_last.pt --steps 5000 --lr 5e-5 --warmup_steps 500 --freeze_tokenizer_steps 0 \
     --oversample blendedmvs=8
 ```
-The full arguments of every run are in `results/<run>/args.json`.
+The full arguments of every run are in `results/<run>/args.json`, where `<run>` is the `--out` folder name above.
 
 ## 4. Evaluation
 
@@ -116,11 +116,6 @@ python predict.py --ckpt runs/stageC/ckpt_last.pt --images data/raw/co3d_full/bo
 python render_video.py out/bowl/points.ply out/bowl/teacher_points.ply --labels student teacher --out bowl.mp4
 ```
 
-Rebuild the report figures:
-```bash
-python report/make_figures.py --renders <folder of render stills> --inputs <folder of input frames>
-```
-
 ## Results
 
 Validation AUC@30 of camera poses and depth delta1 (after scale alignment), on held-out scenes, compared with
@@ -135,7 +130,15 @@ the teacher. Higher is better. Stages A are scored at 224 px, the others at 518 
 | C | + 3,000 DL3DV scenes | 0.363 | 0.931 | 0.218 | | 5.5 |
 | D | + 502 BlendedMVS scenes | 0.355 | 0.930 | **0.222** | **0.141** | 2.3 |
 
-Depth transfers well and cameras do not. More varied data helps the cameras the most.
+Depth transfers well and cameras do not. More training data and longer training help the cameras the most. Stage C
+also trained for 15k more steps than B, so its small Co3D gain can't be credited to DL3DV alone.
+
+The table shows the last validation step of each run. The logs behind it are in `results/`:
+
+- `results/<run>/metrics.csv`: training and validation metrics by step (`step,split,key,value`). A-88 is `stageA`,
+  A1 is `stageA_full`, A2 is `stageA_full2`, and B, C and D are `stageB`, `stageC` and `stageD`. Depth delta1 in the
+  table is `depth_delta1_aligned`.
+- `results/eval/`: per-scene scores of stage C from `evaluate.py`, on the 20 held-out Co3D scenes and 40 training scenes.
 
 Sample reconstructions (input frame, student, teacher):
 
