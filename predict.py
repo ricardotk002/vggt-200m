@@ -18,6 +18,8 @@ import torch.nn.functional as F
 from model import load_student_checkpoint
 from vggt.utils.geometry import unproject_depth_map_to_point_map
 from vggt.utils.load_fn import load_and_preprocess_images
+
+from dataset import target_hw
 from vggt.utils.pose_enc import pose_encoding_to_extri_intri
 
 
@@ -60,12 +62,31 @@ def to_cloud(preds, images, conf_percentile, edge_jump=0.02):
     return pts[keep].astype(np.float32), rgb[keep], arrays
 
 
+def center_crop_resize(images: torch.Tensor, hw) -> torch.Tensor:
+    """(S,3,H0,W0) -> (S,3,H,W): center-crop to the target aspect, then resize (as in training)."""
+    H, W = hw
+    _, _, H0, W0 = images.shape
+    a = H / W
+    if H0 / W0 > a:
+        Hc, Wc = int(round(W0 * a)), W0
+    else:
+        Hc, Wc = H0, int(round(H0 / a))
+    y0, x0 = (H0 - Hc) // 2, (W0 - Wc) // 2
+    images = images[:, :, y0:y0 + Hc, x0:x0 + Wc]
+    if (Hc, Wc) != (H, W):
+        images = F.interpolate(images, (H, W), mode="bilinear", antialias=True, align_corners=False)
+    return images.clamp(0, 1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--img_size", type=int, default=None, help="input width; default: the training img_size")
+    ap.add_argument("--aspect", type=float, default=None,
+                    help="center-crop to this height/width ratio, exactly like training does "
+                         "(default: the training aspect, 0.75); 0 = no crop (VGGT's own preprocessing)")
     ap.add_argument("--max_frames", type=int, default=32)
     ap.add_argument("--conf_percentile", type=float, default=30,
                     help="drop points below this confidence percentile (50 cuts object bottoms and "
@@ -86,10 +107,17 @@ def main():
     if len(paths) > args.max_frames:
         paths = [paths[i] for i in np.linspace(0, len(paths) - 1, args.max_frames).round().astype(int)]
     images_518 = load_and_preprocess_images(paths)  # (S,3,H,518)
-    images = images_518
-    if width != images.shape[-1]:
-        H = max(14, round(images.shape[-2] * width / images.shape[-1] / 14) * 14)
-        images = F.interpolate(images, (H, width), mode="bilinear", antialias=True, align_corners=False)
+    aspect = args.aspect if args.aspect is not None else ck.get("args", {}).get("aspect", 0.75)
+    if aspect > 0:
+        # The student only ever saw center crops of this shape (dataset.TeacherLabelDataset._crop_resize).
+        # Without this, portrait/square frames arrive as 518x518 and the cameras get much worse.
+        images_518 = center_crop_resize(images_518, target_hw(518, aspect))
+        images = center_crop_resize(images_518, target_hw(width, aspect))
+    else:
+        images = images_518
+        if width != images.shape[-1]:
+            H = max(14, round(images.shape[-2] * width / images.shape[-1] / 14) * 14)
+            images = F.interpolate(images, (H, width), mode="bilinear", antialias=True, align_corners=False)
     S, _, H, W = images.shape
 
     with torch.no_grad():

@@ -31,6 +31,8 @@ def parse_args():
     g = ap.add_argument_group("data")
     g.add_argument("--data", default=TEACHER_TRAIN, help="teacher-labeled scenes (searched recursively)")
     g.add_argument("--num_val_scenes", type=int, default=2)
+    g.add_argument("--oversample", nargs="*", default=[], metavar="NAME=K",
+                   help="repeat the training scenes of data folder NAME K times (e.g. blendedmvs=8)")
     g.add_argument("--img_size", type=int, default=224, help="image width (height = width * aspect)")
     g.add_argument("--aspect", type=float, default=0.75)
     g.add_argument("--min_frames", type=int, default=2)
@@ -165,6 +167,13 @@ def main():
     train_dirs, val_dirs = split_scenes(args.data, args.num_val_scenes, seed=0)
     if not train_dirs:
         raise SystemExit(f"no teacher-labeled scenes under {args.data} (run make_teacher_labels.py first)")
+    for spec in args.oversample:
+        name, k = spec.split("=")
+        group = [d for d in train_dirs if os.path.relpath(d, args.data).split(os.sep)[0] == name]
+        if not group:
+            raise SystemExit(f"--oversample: no training scenes under {args.data}/{name}")
+        train_dirs = train_dirs + group * (int(k) - 1)
+        print(f"oversample {name}: {len(group)} scenes x{k}")
     print(f"scenes: {len(train_dirs)} train / " + ", ".join(f"{len(v)} val {k}" for k, v in val_dirs.items()))
     ds_kw = dict(img_size=args.img_size, aspect=args.aspect, conf_drop_quantile=args.conf_drop_quantile)
     train_ds = TeacherLabelDataset(train_dirs, **ds_kw)
