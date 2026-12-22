@@ -165,7 +165,7 @@ def main():
     train_dirs, val_dirs = split_scenes(args.data, args.num_val_scenes, seed=0)
     if not train_dirs:
         raise SystemExit(f"no teacher-labeled scenes under {args.data} (run make_teacher_labels.py first)")
-    print(f"scenes: {len(train_dirs)} train / {len(val_dirs)} val")
+    print(f"scenes: {len(train_dirs)} train / " + ", ".join(f"{len(v)} val {k}" for k, v in val_dirs.items()))
     ds_kw = dict(img_size=args.img_size, aspect=args.aspect, conf_drop_quantile=args.conf_drop_quantile)
     train_ds = TeacherLabelDataset(train_dirs, **ds_kw)
     sampler = ClipBatchSampler(len(train_ds), args.min_frames, args.max_frames, args.max_images,
@@ -173,7 +173,7 @@ def main():
                                long_clip_frames=args.long_clip_frames)
     loader = DataLoader(train_ds, batch_sampler=sampler, collate_fn=collate, num_workers=args.num_workers,
                         pin_memory=device.startswith("cuda"), persistent_workers=args.num_workers > 0)
-    val_ds = TeacherLabelDataset(val_dirs, **ds_kw) if val_dirs else None
+    val_sets = {name: TeacherLabelDataset(dirs, **ds_kw) for name, dirs in val_dirs.items()}
 
     # ---- model
     model = build_student(args.preset, pretrained_tokenizer=not args.no_pretrained_tokenizer and not args.init_from,
@@ -240,10 +240,11 @@ def main():
                   f"| {avg['img_per_s']:.1f} img/s", flush=True)
             t0, n_img, meter = time.time(), 0, {}
 
-        if val_ds is not None and ((step + 1) % args.val_every == 0 or step + 1 == args.steps):
-            vm = validate(model, val_ds, loss_fn, device, adtype, args)
-            logger.log(step + 1, "val", vm)
-            print("  val | " + " | ".join(f"{k} {v:.4f}" for k, v in vm.items()), flush=True)
+        if val_sets and ((step + 1) % args.val_every == 0 or step + 1 == args.steps):
+            for name, val_ds in val_sets.items():  # logged as val_co3d_full, val_dl3dv, ...
+                vm = validate(model, val_ds, loss_fn, device, adtype, args)
+                logger.log(step + 1, f"val_{name}", vm)
+                print(f"  val_{name} | " + " | ".join(f"{k} {v:.4f}" for k, v in vm.items()), flush=True)
             model.train()
 
         if ((step + 1) % args.save_every == 0 or step + 1 == args.steps):

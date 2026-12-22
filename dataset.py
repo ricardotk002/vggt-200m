@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import os
 import random
-from typing import Iterator, List, Tuple
+from typing import Dict, Iterator, List, Tuple
 
 import numpy as np
 import torch
@@ -51,13 +51,24 @@ def list_scenes(root: str) -> List[str]:
     return sorted(scenes)
 
 
-def split_scenes(root: str, num_val: int, seed: int = 0) -> Tuple[List[str], List[str]]:
-    scenes = list_scenes(root)
-    rng = random.Random(seed)
-    shuffled = scenes[:]
-    rng.shuffle(shuffled)
-    num_val = min(num_val, max(0, len(scenes) - 1))
-    return sorted(shuffled[num_val:]), sorted(shuffled[:num_val])
+def split_scenes(root: str, num_val: int, seed: int = 0) -> Tuple[List[str], Dict[str, List[str]]]:
+    """Split each dataset folder under root (co3d_full/, dl3dv/, ...) separately, num_val scenes each.
+    Adding a dataset therefore never changes another dataset's validation scenes.
+    Returns (train scenes, {dataset name: val scenes})."""
+    groups: Dict[str, List[str]] = {}
+    for s in list_scenes(root):
+        rel = os.path.relpath(s, root).split(os.sep)
+        groups.setdefault(rel[0] if len(rel) > 1 else "", []).append(s)
+    train, val = [], {}
+    for name, scenes in sorted(groups.items()):
+        rng = random.Random(seed)
+        shuffled = scenes[:]
+        rng.shuffle(shuffled)
+        n = min(num_val, max(0, len(scenes) - 1))
+        train += shuffled[n:]
+        if n:
+            val[name or "all"] = sorted(shuffled[:n])
+    return sorted(train), val
 
 
 def target_hw(img_size: int, aspect: float, patch: int = 14) -> Tuple[int, int]:
