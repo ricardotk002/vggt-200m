@@ -122,7 +122,7 @@ the teacher. Higher is better. Stages A are scored at 224 px, the others at 518 
 
 | Run | What changes | Co3D AUC@30 | Co3D depth delta1 | DL3DV AUC@30 | BlendedMVS AUC@30 | GPU-h |
 |---|---|---|---|---|---|---|
-| A-88 | 88 Co3D sequences only | 0.053 | 0.966 | | | 3.5 |
+| A-88 | 88 Co3D sequences only (86 train, 2 validation) | 0.053 | 0.966 | | | 3.5 |
 | A1 | baseline, 7.2k Co3D sequences, 224 px | 0.233 | 0.926 | | | 3.4 |
 | A2 | 40k more steps | **0.366** | **0.935** | | | 6.9 |
 | B | 518 px, up to 24 frames | 0.332 | 0.925 | | | 1.8 |
